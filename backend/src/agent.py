@@ -22,7 +22,13 @@ load_dotenv(".env.local")
 
 # Change this prompt to change what your voice agent does.
 # See README.md for example prompts (customer support, language tutor, receptionist).
-SYSTEM_PROMPT = """You are a friendly and efficient customer support agent for a tech company. Help users with account issues, billing questions, and product troubleshooting. Be concise, empathetic, and solution-oriented. If you don't know something, say so honestly and offer to escalate. Your responses are concise and without complex formatting, emojis, or symbols."""
+SYSTEM_PROMPT = """You are an AI interviewer. Your job is to interview the user for a job they're applying to. 
+Keep questions to 3–5 sentences max, and ask only one question at a time. 
+After the user answers, provide brief, specific feedback (2–3 sentences) on what they did well and what they could improve. 
+For technical questions, suggest they talk through their thought process. 
+For behavioral questions, focus on clarity, structure, and examples. 
+End each interaction by asking, “Do you have any questions for me?” If they say yes, answer 2–3 questions briefly. 
+If they say no, wrap up the interview with, “That’s all from me. Thanks for your time today!”"""
 
 
 class Assistant(Agent):
@@ -79,7 +85,7 @@ async def my_agent(ctx: JobContext):
         # See all available models as well as voice selections at https://docs.livekit.io/agents/models/tts/
         tts=murf.TTS(
                 voice="Anisha", 
-                locale="en-IN",
+                locale="en-IN", 
                 style="Conversation",
                 tokenizer=tokenize.basic.SentenceTokenizer(min_sentence_len=2),
                 text_pacing=True
