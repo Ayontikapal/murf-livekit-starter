@@ -8,6 +8,7 @@ from livekit.agents import (
     AgentSession,
     JobContext,
     JobProcess,
+    UserInputTranscribedEvent,
     cli,
     inference,
     tokenize,
@@ -29,7 +30,6 @@ For technical questions, suggest they talk through their thought process.
 For behavioral questions, focus on clarity, structure, and examples. 
 End each interaction by asking, “Do you have any questions for me?” If they say yes, answer 2–3 questions briefly. 
 If they say no, wrap up the interview with, “That’s all from me. Thanks for your time today!”"""
-
 
 class Assistant(Agent):
     def __init__(self) -> None:
@@ -75,7 +75,7 @@ async def my_agent(ctx: JobContext):
     session = AgentSession(
         # Speech-to-text (STT) is your agent's ears, turning the user's speech into text that the LLM can understand
         # See all available models at https://docs.livekit.io/agents/models/stt/
-        stt=deepgram.STT(model="nova-3"),
+        stt=deepgram.STT(model="nova-3", language="multi"),
         # A Large Language Model (LLM) is your agent's brain, processing user input and generating a response
         # See all available models at https://docs.livekit.io/agents/models/llm/
         llm=google.LLM(
@@ -85,7 +85,7 @@ async def my_agent(ctx: JobContext):
         # See all available models as well as voice selections at https://docs.livekit.io/agents/models/tts/
         tts=murf.TTS(
                 voice="Anisha", 
-                locale="en-IN", 
+                locale="en-IN",
                 style="Conversation",
                 tokenizer=tokenize.basic.SentenceTokenizer(min_sentence_len=2),
                 text_pacing=True
@@ -98,6 +98,34 @@ async def my_agent(ctx: JobContext):
         # See more at https://docs.livekit.io/agents/build/audio/#preemptive-generation
         preemptive_generation=True,
     )
+
+    @session.on("user_input_transcribed")
+    def on_user_input_transcribed(ev: UserInputTranscribedEvent):
+        transcript = ev.transcript.strip().lower()
+        if not transcript:
+            return
+
+        # Check for Devanagari script characters (native Hindi)
+        has_devanagari = any(ord(c) >= 0x0900 and ord(c) <= 0x097F for c in transcript)
+
+        # Check for common Hinglish/Hindi romanized keywords
+        hindi_keywords = {
+            "kya", "hai", "aur", "main", "haan", "nahin", "aap", "namaste", "shukriya",
+            "yojana", "batao", "bataiye", "samjhao", "dhan", "suraksha", "bima", "pension",
+            "mein", "ke", "ki", "se", "ko", "ka", "jo", "toh", "bhi", "ho", "kar", "raha",
+            "rahi", "rha", "rhi", "mujhe", "mera", "meri", "hum", "tum", "apna", "apni",
+            "karke", "karo", "karna", "tha", "thi", "the", "ab", "kab", "tab", "sab"
+        }
+
+        words = set(transcript.split())
+        has_hindi_words = not words.isdisjoint(hindi_keywords)
+
+        if has_devanagari or has_hindi_words:
+            logger.info(f"Detected Hindi/Hinglish speech: '{ev.transcript}'. Setting locale to hi-IN")
+            session.tts.update_options(voice="Anisha", locale="hi-IN")
+        else:
+            logger.info(f"Detected English speech: '{ev.transcript}'. Setting locale to en-IN")
+            session.tts.update_options(voice="Anisha", locale="en-IN")
 
     # To use a realtime model instead of a voice pipeline, use the following session setup instead.
     # (Note: This is for the OpenAI Realtime API. For other providers, see https://docs.livekit.io/agents/models/realtime/))
