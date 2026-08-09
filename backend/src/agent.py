@@ -1,5 +1,5 @@
 import logging
-
+import json
 from dotenv import load_dotenv
 from livekit import rtc
 from livekit.agents import (
@@ -10,47 +10,65 @@ from livekit.agents import (
     JobProcess,
     UserInputTranscribedEvent,
     cli,
-    inference,
     tokenize,
     room_io,
+    function_tool,
+    RunContext,
 )
 from livekit.plugins import murf, silero, google, deepgram, noise_cancellation
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
+
+from prompt import SYSTEM_PROMPT
+from db import get_caller, upsert_caller
 
 logger = logging.getLogger("agent")
 
 load_dotenv(".env.local")
 
-# Change this prompt to change what your voice agent does.
-# See README.md for example prompts (customer support, language tutor, receptionist).
-SYSTEM_PROMPT = """You are an AI interviewer. Your job is to interview the user for a job they're applying to. 
-Keep questions to 3–5 sentences max, and ask only one question at a time. 
-After the user answers, provide brief, specific feedback (2–3 sentences) on what they did well and what they could improve. 
-For technical questions, suggest they talk through their thought process. 
-For behavioral questions, focus on clarity, structure, and examples. 
-End each interaction by asking, “Do you have any questions for me?” If they say yes, answer 2–3 questions briefly. 
-If they say no, wrap up the interview with, “That’s all from me. Thanks for your time today!”"""
 
 class Assistant(Agent):
-    def __init__(self) -> None:
-        super().__init__(instructions=SYSTEM_PROMPT)
+    def __init__(self, initial_instructions: str = SYSTEM_PROMPT) -> None:
+        super().__init__(instructions=initial_instructions)
 
-    # To add tools, use the @function_tool decorator.
-    # Here's an example that adds a simple weather tool.
-    # You also have to add `from livekit.agents import function_tool, RunContext` to the top of this file
-    # @function_tool
-    # async def lookup_weather(self, context: RunContext, location: str):
-    #     """Use this tool to look up current weather information in the given location.
-    #
-    #     If the location is not supported by the weather service, the tool will indicate this. You must tell the user the location's weather is unavailable.
-    #
-    #     Args:
-    #         location: The location to look up weather information for (e.g. city name)
-    #     """
-    #
-    #     logger.info(f"Looking up weather for {location}")
-    #
-    #     return "sunny with a temperature of 70 degrees."
+    @function_tool
+    async def lookup_caller(self, context: RunContext, user_id: str):
+        """Lookup caller memory by user ID or caller phone/identifier.
+
+        Args:
+            user_id: The unique ID or identifier of the caller (e.g. caller phone number or username).
+        """
+        logger.info(f"LLM tool call: lookup_caller for user_id={user_id}")
+        caller = get_caller(user_id)
+        if caller:
+            logger.info(f"Found caller record: {caller}")
+            return json.dumps(caller)
+        return json.dumps({"status": "not_found", "message": "No previous record found for this caller."})
+
+    @function_tool
+    async def save_caller_facts(self, context: RunContext, user_id: str, name: str, language_preference: str = "Hinglish", target_role: str = "", current_level: str = "", topics_covered: str = "", mistakes_noted: str = ""):
+        """Automatically save or update caller facts in the SQLite database as you learn them.
+
+        Args:
+            user_id: The unique identifier for the user.
+            name: The caller's name.
+            language_preference: Preferred language (English, Hinglish, or Hindi).
+            target_role: The role they are practicing for (e.g. Software Engineer, Product Manager).
+            current_level: Candidate's skill level (e.g. Junior, Mid, Senior, Beginner).
+            topics_covered: Topics or question types covered during session.
+            mistakes_noted: Areas of improvement or recurring mistakes noted.
+        """
+        logger.info(f"LLM tool call: save_caller_facts for user_id={user_id}, name={name}")
+        facts = {
+            "target_role": target_role,
+            "current_level": current_level,
+            "topics_covered": topics_covered,
+            "mistakes_noted": mistakes_noted
+        }
+        # Filter out empty fields
+        facts = {k: v for k, v in facts.items() if v}
+        saved_record = upsert_caller(user_id=user_id, name=name, language_preference=language_preference, facts=facts)
+        logger.info(f"Saved caller record to DB: {saved_record}")
+        return json.dumps({"status": "success", "record": saved_record})
 
 
 server = AgentServer()
@@ -65,37 +83,46 @@ server.setup_fnc = prewarm
 
 @server.rtc_session(agent_name="my-agent")
 async def my_agent(ctx: JobContext):
-    # Logging setup
-    # Add any other context you want in all log entries here
     ctx.log_context_fields = {
         "room": ctx.room.name,
     }
 
-    # Set up a voice AI pipeline using Murf Falcon, Gemini, Deepgram, and the LiveKit turn detector
+    # Extract user identity if passed in room metadata or participant identity
+    # Default to 'user_1' if not provided for seamless local web testing
+    user_id = "user_1"
+    for participant in ctx.room.remote_participants.values():
+        if participant.identity:
+            user_id = participant.identity
+            break
+
+    logger.info(f"Initializing session for user_id={user_id}")
+    caller_data = get_caller(user_id)
+
+    # Dynamic instructions based on caller history
+    instructions = SYSTEM_PROMPT
+    if caller_data:
+        logger.info(f"Existing caller found for room session: {caller_data}")
+        facts_str = json.dumps(caller_data.get("facts", {}))
+        instructions += f"\n\nCONTEXT FOR CURRENT CALLER:\n- User ID: {caller_data['user_id']}\n- Name: {caller_data['name']}\n- Language Preference: {caller_data.get('language_preference', 'Hinglish')}\n- Saved Facts: {facts_str}\n- Last Interaction: {caller_data.get('last_interaction')}\n"
+        instructions += f"\nINSTRUCTION: Greet the caller by name ({caller_data['name']}), welcome them back, and briefly mention continuing from their previous session context ({facts_str})."
+    else:
+        logger.info(f"New caller for room session: user_id={user_id}")
+        instructions += f"\n\nCONTEXT FOR CURRENT CALLER:\n- User ID: {user_id}\n- Status: New caller. Ask for their name and target job role early in the conversation, and automatically save their details."
+
     session = AgentSession(
-        # Speech-to-text (STT) is your agent's ears, turning the user's speech into text that the LLM can understand
-        # See all available models at https://docs.livekit.io/agents/models/stt/
         stt=deepgram.STT(model="nova-3", language="multi"),
-        # A Large Language Model (LLM) is your agent's brain, processing user input and generating a response
-        # See all available models at https://docs.livekit.io/agents/models/llm/
         llm=google.LLM(
-                model="gemini-3.5-flash-lite",
-            ),
-        # Text-to-speech (TTS) is your agent's voice, turning the LLM's text into speech that the user can hear
-        # See all available models as well as voice selections at https://docs.livekit.io/agents/models/tts/
+            model="gemini-3.5-flash-lite",
+        ),
         tts=murf.TTS(
-                voice="Anisha", 
-                locale="en-IN",
-                style="Conversation",
-                tokenizer=tokenize.basic.SentenceTokenizer(min_sentence_len=2),
-                text_pacing=True
-            ),
-        # VAD and turn detection are used to determine when the user is speaking and when the agent should respond
-        # See more at https://docs.livekit.io/agents/build/turns
+            voice="Anisha", 
+            locale="en-IN",
+            style="Conversation",
+            tokenizer=tokenize.basic.SentenceTokenizer(min_sentence_len=2),
+            text_pacing=True
+        ),
         turn_detection=MultilingualModel(),
         vad=ctx.proc.userdata["vad"],
-        # allow the LLM to generate a response while waiting for the end of turn
-        # See more at https://docs.livekit.io/agents/build/audio/#preemptive-generation
         preemptive_generation=True,
     )
 
@@ -105,10 +132,8 @@ async def my_agent(ctx: JobContext):
         if not transcript:
             return
 
-        # Check for Devanagari script characters (native Hindi)
         has_devanagari = any(ord(c) >= 0x0900 and ord(c) <= 0x097F for c in transcript)
 
-        # Check for common Hinglish/Hindi romanized keywords
         hindi_keywords = {
             "kya", "hai", "aur", "main", "haan", "nahin", "aap", "namaste", "shukriya",
             "yojana", "batao", "bataiye", "samjhao", "dhan", "suraksha", "bima", "pension",
@@ -127,27 +152,8 @@ async def my_agent(ctx: JobContext):
             logger.info(f"Detected English speech: '{ev.transcript}'. Setting locale to en-IN")
             session.tts.update_options(voice="Anisha", locale="en-IN")
 
-    # To use a realtime model instead of a voice pipeline, use the following session setup instead.
-    # (Note: This is for the OpenAI Realtime API. For other providers, see https://docs.livekit.io/agents/models/realtime/))
-    # 1. Install livekit-agents[openai]
-    # 2. Set OPENAI_API_KEY in .env.local
-    # 3. Add `from livekit.plugins import openai` to the top of this file
-    # 4. Use the following session setup instead of the version above
-    # session = AgentSession(
-    #     llm=openai.realtime.RealtimeModel(voice="marin")
-    # )
-
-    # # Add a virtual avatar to the session, if desired
-    # # For other providers, see https://docs.livekit.io/agents/models/avatar/
-    # avatar = hedra.AvatarSession(
-    #   avatar_id="...",  # See https://docs.livekit.io/agents/models/avatar/plugins/hedra
-    # )
-    # # Start the avatar and wait for it to join
-    # await avatar.start(session, room=ctx.room)
-
-    # Start the session, which initializes the voice pipeline and warms up the models
     await session.start(
-        agent=Assistant(),
+        agent=Assistant(initial_instructions=instructions),
         room=ctx.room,
         room_options=room_io.RoomOptions(
             audio_input=room_io.AudioInputOptions(
@@ -161,7 +167,6 @@ async def my_agent(ctx: JobContext):
         ),
     )
 
-    # Join the room and connect to the user
     await ctx.connect()
 
 
