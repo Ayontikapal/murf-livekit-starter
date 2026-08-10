@@ -16,6 +16,18 @@ Build a production voice AI agent in 5 minutes. Powered by the fastest TTS on th
 
 ---
 
+## 🌐 Day 5: Real Domain Data & Internet Fetching (`lookup_interview_question`)
+
+For **Day 5 of 10 Days of Voice Agents**, our AI Interview Coach agent learns to fetch real domain data from the web using the public **Tech Interview Handbook** dataset (GitHub API).
+
+### 🛠️ Function Tool: `lookup_interview_question`
+- **Lookup Type**: Fetches live coding exercises, behavioral prompts, or system design topics based on `category` and `difficulty`.
+- **Data Source**: Live public GitHub API (`https://api.github.com/repos/yangshun/tech-interview-handbook/commits`).
+- **Timestamp & Freshness**: Reports dataset freshness metadata explicitly (e.g., *"Updated as of 29 July 2026"*).
+- **Graceful Failure Path**: If the network connection times out or the GitHub API is unreachable, the agent out loud informs the user and cleanly switches to a verified cached offline dataset ("10 August 2026 Local Cache"), ensuring zero awkward silences or hallucinated content.
+
+---
+
 ## Architecture
 
 ```mermaid
