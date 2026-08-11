@@ -19,7 +19,7 @@ from livekit.plugins import murf, silero, google, deepgram, noise_cancellation
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from prompt import SYSTEM_PROMPT
-from db import get_caller, upsert_caller
+from db import get_caller, upsert_caller, set_opt_out
 
 logger = logging.getLogger("agent")
 
@@ -71,6 +71,17 @@ class Assistant(Agent):
         return json.dumps({"status": "success", "record": saved_record})
 
     @function_tool
+    async def opt_out_caller(self, context: RunContext, user_id: str):
+        """Record candidate's opt-out request in SQLite database when candidate asks to stop outbound calls.
+
+        Args:
+            user_id: The unique identifier of the candidate opting out.
+        """
+        logger.info(f"LLM tool call: opt_out_caller for user_id={user_id}")
+        success = set_opt_out(user_id, opt_out=True)
+        return json.dumps({"status": "success", "user_id": user_id, "opt_out": True, "message": "Successfully registered opt-out preference."})
+
+    @function_tool
     async def lookup_interview_question(self, context: RunContext, category: str = "technical", difficulty: str = "medium"):
         """Fetch a real-world interview question, solution guide, or practice topic from the public Tech Interview Handbook dataset.
 
@@ -102,7 +113,7 @@ class Assistant(Agent):
 
         try:
             # Step 2: Fetch real domain data from Tech Interview Handbook GitHub API
-            url = "https://api.github.com/repos/yangshun/tech-interview-handbool/commits?path=apps/website/contents/best-practice-questions.md&page=1&per_page=1"
+            url = "https://api.github.com/repos/yangshun/tech-interview-handbook/commits?path=apps/website/contents/best-practice-questions.md&page=1&per_page=1"
             req = urllib.request.Request(url, headers={"User-Agent": "Python-AI-Interview-Coach"})
             
             with urllib.request.urlopen(req, timeout=4) as response:
@@ -162,26 +173,44 @@ async def my_agent(ctx: JobContext):
         "room": ctx.room.name,
     }
 
-    # Extract user identity if passed in room metadata or participant identity
-    # Default to 'user_1' if not provided for seamless local web testing
+    # Extract user identity & check for outbound call mode from room metadata / participant
     user_id = "user_1"
+    is_outbound = False
+
+    if ctx.room.metadata:
+        try:
+            meta = json.loads(ctx.room.metadata)
+            if meta.get("user_id"):
+                user_id = meta["user_id"]
+            if meta.get("outbound") or meta.get("call_type") == "outbound":
+                is_outbound = True
+        except Exception:
+            pass
+
     for participant in ctx.room.remote_participants.values():
         if participant.identity:
             user_id = participant.identity
-            break
+        if participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP:
+            is_outbound = True
 
-    logger.info(f"Initializing session for user_id={user_id}")
+    logger.info(f"Initializing session for user_id={user_id}, is_outbound={is_outbound}")
     caller_data = get_caller(user_id)
 
-    # Dynamic instructions based on caller history
+    # Dynamic instructions based on caller history and call direction
     instructions = SYSTEM_PROMPT
-    if caller_data:
-        logger.info(f"Existing caller found for room session: {caller_data}")
+    caller_name = caller_data.get("name", "Candidate") if caller_data else "Candidate"
+    
+    if is_outbound:
+        logger.info(f"Setting OUTBOUND mode prompt instructions for {caller_name}")
+        instructions += f"\n\nOUTBOUND CALL CONTEXT:\n- User ID: {user_id}\n- Candidate Name: {caller_name}\n- Call Reason: Scheduled Daily Practice Call (AI Interview Coach)\n"
+        instructions += f"\nINSTRUCTION: Immediately initiate the call opening in your VERY FIRST sentence:\n'Hello {caller_name}! This is Anisha, your AI Interview Coach from the Mock Interview platform, calling for your scheduled daily mock interview practice session. If you would like to pause or stop these automated practice calls, just say stop or hang up at any time. Are you ready for today's quick practice question?'"
+    elif caller_data:
+        logger.info(f"Existing caller found for inbound room session: {caller_data}")
         facts_str = json.dumps(caller_data.get("facts", {}))
         instructions += f"\n\nCONTEXT FOR CURRENT CALLER:\n- User ID: {caller_data['user_id']}\n- Name: {caller_data['name']}\n- Language Preference: {caller_data.get('language_preference', 'Hinglish')}\n- Saved Facts: {facts_str}\n- Last Interaction: {caller_data.get('last_interaction')}\n"
         instructions += f"\nINSTRUCTION: Greet the caller by name ({caller_data['name']}), welcome them back, and briefly mention continuing from their previous session context ({facts_str})."
     else:
-        logger.info(f"New caller for room session: user_id={user_id}")
+        logger.info(f"New caller for inbound room session: user_id={user_id}")
         instructions += f"\n\nCONTEXT FOR CURRENT CALLER:\n- User ID: {user_id}\n- Status: New caller. Ask for their name and target job role early in the conversation, and automatically save their details."
 
     session = AgentSession(
@@ -243,6 +272,19 @@ async def my_agent(ctx: JobContext):
     )
 
     await ctx.connect()
+
+    if is_outbound:
+        logger.info("Outbound mode: waiting for candidate to accept/join call...")
+        participant = await ctx.wait_for_participant()
+        logger.info(f"Candidate {participant.identity} connected! Speaking greeting...")
+
+        greeting_text = (
+            f"Hello {caller_name}! This is Anisha, your AI Interview Coach from the Mock Interview platform, "
+            f"calling for your scheduled daily mock interview practice session. "
+            f"If you would like to pause or stop these automated practice calls, just say stop or hang up at any time. "
+            f"Are you ready for today's quick practice question?"
+        )
+        await session.say(greeting_text)
 
 
 if __name__ == "__main__":

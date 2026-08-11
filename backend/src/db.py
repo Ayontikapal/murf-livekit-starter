@@ -18,9 +18,15 @@ def init_db():
                 name TEXT NOT NULL,
                 language_preference TEXT DEFAULT 'Hinglish',
                 facts TEXT DEFAULT '{}',
-                last_interaction TEXT NOT NULL
+                last_interaction TEXT NOT NULL,
+                opt_out TEXT DEFAULT 'false'
             )
         """)
+        # Ensure column exists for backwards compatibility
+        try:
+            cursor.execute("ALTER TABLE caller_memory ADD COLUMN opt_out TEXT DEFAULT 'false'")
+        except sqlite3.OperationalError:
+            pass  # Column already exists
         conn.commit()
         logger.info("SQLite database initialized successfully.")
 
@@ -29,7 +35,7 @@ def get_caller(user_id: str) -> Optional[Dict[str, Any]]:
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT user_id, name, language_preference, facts, last_interaction
+            SELECT user_id, name, language_preference, facts, last_interaction, opt_out
             FROM caller_memory
             WHERE user_id = ?
         """, (user_id,))
@@ -40,9 +46,21 @@ def get_caller(user_id: str) -> Optional[Dict[str, Any]]:
                 "name": row[1],
                 "language_preference": row[2],
                 "facts": json.loads(row[3]) if row[3] else {},
-                "last_interaction": row[4]
+                "last_interaction": row[4],
+                "opt_out": row[5] == "true" if len(row) > 5 and row[5] else False
             }
     return None
+
+def set_opt_out(user_id: str, opt_out: bool = True) -> bool:
+    """Set opt-out preference for caller."""
+    opt_str = "true" if opt_out else "false"
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            UPDATE caller_memory SET opt_out = ? WHERE user_id = ?
+        """, (opt_str, user_id))
+        conn.commit()
+        return cursor.rowcount > 0
 
 def upsert_caller(user_id: str, name: str, language_preference: str = "Hinglish", facts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Save or update caller memory."""
