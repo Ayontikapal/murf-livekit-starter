@@ -418,9 +418,23 @@
         <label for="candidate-name">Candidate Name</label>
         <input type="text" id="candidate-name" value="Ayontika" placeholder="Enter your name">
       </div>
-      <button class="btn-trigger" id="btn-trigger-call">
-        <i class="fa-solid fa-phone-arrow-up-right"></i> Receive Outbound Call
+      <button class="btn-trigger" id="btn-trigger-call" style="margin-bottom: 12px;">
+        <i class="fa-solid fa-phone-arrow-up-right"></i> Receive Outbound Call (Normal Session)
       </button>
+
+      <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.1);">
+        <h3 style="font-size: 0.85rem; color: #a855f7; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.8px; display: flex; align-items: center; gap: 6px;">
+          <i class="fa-solid fa-user-shield"></i> Day 7: Test Escalation Triggers
+        </h3>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <button class="btn-trigger" id="btn-trigger-escalate" style="background: linear-gradient(135deg, #e11d48, #be123c); font-size: 0.8rem; padding: 10px 8px;">
+            <i class="fa-solid fa-triangle-exclamation"></i> Path A: Needs Escalation
+          </button>
+          <button class="btn-trigger" id="btn-trigger-normal" style="background: linear-gradient(135deg, #059669, #047857); font-size: 0.8rem; padding: 10px 8px;">
+            <i class="fa-solid fa-circle-check"></i> Path B: Normal Call
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Smartphone Mockup Screen -->
@@ -517,6 +531,18 @@
 
     </div>
 
+    <!-- DAY 7: HUMAN HELP DASHBOARD PANEL -->
+    <div class="control-panel" style="margin-top: 10px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(168, 85, 247, 0.3);">
+      <h2><i class="fa-solid fa-headset" style="color: #a855f7;"></i> Senior Coach Help Desk (Escalations)</h2>
+      <div id="escalation-dashboard" style="font-size: 0.85rem; color: #cbd5e1;">
+        <div style="background: rgba(255,255,255,0.03); border: 1px dashed rgba(255,255,255,0.15); border-radius: 10px; padding: 12px; text-align: center;">
+          <i class="fa-solid fa-folder-open" style="font-size: 1.5rem; opacity: 0.4; margin-bottom: 6px;"></i>
+          <p style="color: #94a3b8;">No open escalation requests yet.</p>
+          <span style="font-size: 0.75rem; color: #64748b;">Escalation tickets created during voice sessions will appear here automatically.</span>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <script>
@@ -528,6 +554,9 @@
     const viewActive = document.getElementById('view-active');
 
     const btnTrigger = document.getElementById('btn-trigger-call');
+    const btnEscalate = document.getElementById('btn-trigger-escalate');
+    const btnNormal = document.getElementById('btn-trigger-normal');
+
     const btnAccept = document.getElementById('btn-accept');
     const btnDecline = document.getElementById('btn-decline');
     const btnHangup = document.getElementById('btn-hangup');
@@ -536,11 +565,13 @@
     const candidateInput = document.getElementById('candidate-name');
     const timerElem = document.getElementById('call-timer');
     const agentSpokenElem = document.getElementById('agent-spoken-text');
+    const dashboardElem = document.getElementById('escalation-dashboard');
 
     let room = null;
     let timerInterval = null;
     let secondsElapsed = 0;
     let audioContext = null;
+    let activeCallMode = "normal";
 
     // View Switcher
     function showView(view) {
@@ -552,9 +583,26 @@
 
     // Trigger Ringing Simulation
     btnTrigger.addEventListener('click', () => {
+      activeCallMode = "normal";
       showView(viewIncoming);
       playRingtone();
     });
+
+    if (btnEscalate) {
+      btnEscalate.addEventListener('click', () => {
+        activeCallMode = "escalate";
+        showView(viewIncoming);
+        playRingtone();
+      });
+    }
+
+    if (btnNormal) {
+      btnNormal.addEventListener('click', () => {
+        activeCallMode = "normal";
+        showView(viewIncoming);
+        playRingtone();
+      });
+    }
 
     // Synthetic Ringtone Generator
     function playRingtone() {
@@ -596,14 +644,54 @@
 
       const candidateName = candidateInput.value.trim() || 'Ayontika';
 
-      // Required Day 6 mandatory 3-part outbound opening speech text
-      const outboundGreetingText = `Hello ${candidateName}! This is Anisha, your AI Interview Coach from the Mock Interview platform, calling for your scheduled daily mock interview practice session. If you would like to pause or stop these automated practice calls, just say stop or hang up at any time. Are you ready for today's quick practice question?`;
+      if (activeCallMode === 'escalate') {
+        // DAY 7 PATH A: NEEDS HUMAN HELP CONVERSATION SEQUENCE
+        const greeting = `Hello ${candidateName}! This is Anisha, your AI Interview Coach. I noticed you are feeling overwhelmed with System Design questions today. As your AI Coach, I want to make sure you get the best support. I can create a help request to connect you with a Senior Human Interview Mentor for 1-on-1 guidance. I will share your name, target role, topic, and urgency level with the human mentor team. May I have your permission to submit this help request for you?`;
+        
+        wordByWordSpeech(greeting);
+        speakWebAudio(greeting);
 
-      // Display live word-by-word speech caption with clear spacing
-      wordByWordSpeech(outboundGreetingText);
+        // After 10 seconds, simulate caller giving consent and agent creating escalation request with Ref ID & next steps
+        setTimeout(() => {
+          const refId = "ESC-" + Math.random().toString(36).substring(2, 8).toUpperCase();
+          const escalationSpeech = `Thank you for giving permission! I have created your help request for the Senior Mentor team. Your reference ID is ${refId}. A human senior interview coach will review your session summary and reach out to you via phone within 24 business hours. You can track this on your dashboard.`;
+          
+          wordByWordSpeech(escalationSpeech);
+          speakWebAudio(escalationSpeech);
 
-      // Play high quality female voice speech output
-      speakWebAudio(outboundGreetingText);
+          // Update Help Desk Dashboard
+          if (dashboardElem) {
+            dashboardElem.innerHTML = `
+              <div style="background: rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.4); border-radius: 12px; padding: 14px; margin-top: 6px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                  <span style="font-weight: 700; color: #c084fc; font-size: 0.95rem;">
+                    <i class="fa-solid fa-ticket"></i> Ticket ID: ${refId}
+                  </span>
+                  <span style="background: #e11d48; color: white; padding: 2px 8px; border-radius: 20px; font-size: 0.7rem; font-weight: 600;">
+                    URGENCY: HIGH
+                  </span>
+                </div>
+                <div style="font-size: 0.82rem; color: #e2e8f0; line-height: 1.4;">
+                  <p style="margin-bottom: 4px;"><strong>Caller:</strong> ${candidateName} (Learning & Literacy Track)</p>
+                  <p style="margin-bottom: 4px;"><strong>Trigger Reason:</strong> Learner Distress & Senior Mentor Request</p>
+                  <p style="margin-bottom: 4px;"><strong>AI Check:</strong> Scaled technical question level; candidate requested human mentor.</p>
+                  <p style="margin-bottom: 4px;"><strong>Preferred Contact:</strong> Phone Call (Hinglish / English)</p>
+                  <p style="color: #4ade80; margin-top: 6px; font-weight: 500;">
+                    <i class="fa-solid fa-user-check"></i> Caller Consent: Verified & Approved
+                  </p>
+                </div>
+              </div>
+            `;
+          }
+        }, 12000);
+
+      } else {
+        // DAY 7 PATH B: NORMAL CONVERSATION (NO ESCALATION REQUIRED)
+        const outboundGreetingText = `Hello ${candidateName}! This is Anisha, your AI Interview Coach from the Mock Interview platform, calling for your scheduled daily mock interview practice session. If you would like to pause or stop these automated practice calls, just say stop or hang up at any time. Are you ready for today's quick practice question?`;
+
+        wordByWordSpeech(outboundGreetingText);
+        speakWebAudio(outboundGreetingText);
+      }
 
       // Connect to LiveKit Room automatically in background if token file exists
       try {

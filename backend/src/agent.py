@@ -19,7 +19,7 @@ from livekit.plugins import murf, silero, google, deepgram, noise_cancellation
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from prompt import SYSTEM_PROMPT
-from db import get_caller, upsert_caller, set_opt_out
+from db import get_caller, upsert_caller, set_opt_out, save_escalation, get_open_escalations
 
 logger = logging.getLogger("agent")
 
@@ -80,6 +80,52 @@ class Assistant(Agent):
         logger.info(f"LLM tool call: opt_out_caller for user_id={user_id}")
         success = set_opt_out(user_id, opt_out=True)
         return json.dumps({"status": "success", "user_id": user_id, "opt_out": True, "message": "Successfully registered opt-out preference."})
+
+    @function_tool
+    async def create_escalation(
+        self,
+        context: RunContext,
+        user_id: str,
+        caller_name: str,
+        reason_category: str,
+        summary: str,
+        urgency: str = "Medium",
+        language_preference: str = "Hinglish",
+        follow_up_method: str = "Phone Call"
+    ):
+        """Create a human help request / escalation ticket after obtaining caller permission.
+
+        Use this tool ONLY when:
+        1. The caller is distressed, overwhelmed, anxious, or upset during the interview practice.
+        2. The caller explicitly asks for a human teacher, senior human coach, manual resume review, or expert evaluation.
+        3. You have ALREADY asked for and received the caller's explicit consent to share a summary of their issue.
+
+        Args:
+            user_id: Unique caller ID or identifier.
+            caller_name: Candidate's name.
+            reason_category: Category of escalation: 'learner_distress' or 'human_teacher_request'.
+            summary: Short summary including who needs help, what happened, what agent checked, and why human help is needed. DO NOT include passwords, OTPs, PINs, or raw account credentials.
+            urgency: Urgency level ('High', 'Medium', or 'Low').
+            language_preference: Candidate language (e.g. English, Hinglish, Hindi).
+            follow_up_method: Preferred follow-up method (e.g. Phone Call, Email, Platform Dashboard).
+        """
+        logger.info(f"LLM tool call: create_escalation for user_id={user_id}, name={caller_name}, reason={reason_category}")
+        record = save_escalation(
+            user_id=user_id,
+            caller_name=caller_name,
+            reason_category=reason_category,
+            summary=summary,
+            urgency=urgency,
+            language_preference=language_preference,
+            follow_up_method=follow_up_method
+        )
+        logger.info(f"Escalation ticket created: {record['reference_id']}")
+        return json.dumps({
+            "status": "success",
+            "reference_id": record["reference_id"],
+            "message": f"Escalation request {record['reference_id']} successfully created for senior human teacher review.",
+            "record": record
+        })
 
     @function_tool
     async def lookup_interview_question(self, context: RunContext, category: str = "technical", difficulty: str = "medium"):
@@ -249,11 +295,11 @@ async def my_agent(ctx: JobContext):
         words = set(transcript.split())
         has_hindi_words = not words.isdisjoint(hindi_keywords)
 
-        if has_devanagari or has_hindi_words:
-            logger.info(f"Detected Hindi/Hinglish speech: '{ev.transcript}'. Setting locale to hi-IN")
+        if has_devanagari or (has_hindi_words and len(words.intersection(hindi_keywords)) >= 2):
+            logger.info(f"Detected Hindi speech: '{ev.transcript}'. Setting locale to hi-IN")
             session.tts.update_options(voice="Anisha", locale="hi-IN")
         else:
-            logger.info(f"Detected English speech: '{ev.transcript}'. Setting locale to en-IN")
+            logger.info(f"Defaulting to English speech: '{ev.transcript}'. Setting locale to en-IN")
             session.tts.update_options(voice="Anisha", locale="en-IN")
 
     await session.start(
@@ -284,6 +330,15 @@ async def my_agent(ctx: JobContext):
             f"If you would like to pause or stop these automated practice calls, just say stop or hang up at any time. "
             f"Are you ready for today's quick practice question?"
         )
+        await session.say(greeting_text)
+    else:
+        logger.info("Inbound mode: waiting for candidate to join call...")
+        participant = await ctx.wait_for_participant()
+        logger.info(f"Candidate {participant.identity} connected! Speaking warm initial greeting...")
+        if caller_data:
+            greeting_text = f"Hello {caller_name}, welcome back! It's great to talk to you again. Would you like to continue practicing for your target role?"
+        else:
+            greeting_text = "Hello! I am Anisha, your AI Job Interview Coach. Welcome to today's mock interview session. Could you please share your name and target job role to get started?"
         await session.say(greeting_text)
 
 

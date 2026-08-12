@@ -37,5 +37,29 @@ class TestCallerMemoryDB(unittest.TestCase):
         self.assertEqual(fetched["facts"]["current_level"], "Intermediate")
         self.assertIn("last_interaction", fetched)
 
+    def test_human_escalations(self):
+        from db import save_escalation, get_open_escalations
+        user_id = "test_user_77"
+        caller_name = "Ayontika Pal"
+        reason = "learner_distress"
+        summary = "Learner reported feeling overwhelmed with System Design questions. Needs human teacher."
+        
+        esc = save_escalation(
+            user_id=user_id,
+            caller_name=caller_name,
+            reason_category=reason,
+            summary=summary,
+            urgency="High",
+            language_preference="Hinglish",
+            follow_up_method="Phone Call"
+        )
+        self.assertTrue(esc["reference_id"].startswith("ESC-"))
+        self.assertEqual(esc["caller_name"], caller_name)
+        self.assertEqual(esc["urgency"], "High")
+
+        open_tickets = get_open_escalations()
+        self.assertTrue(len(open_tickets) > 0)
+        self.assertEqual(open_tickets[0]["reference_id"], esc["reference_id"])
+
 if __name__ == "__main__":
     unittest.main()

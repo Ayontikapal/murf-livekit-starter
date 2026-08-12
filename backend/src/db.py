@@ -22,6 +22,20 @@ def init_db():
                 opt_out TEXT DEFAULT 'false'
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS escalations (
+                reference_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                caller_name TEXT NOT NULL,
+                reason_category TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                urgency TEXT DEFAULT 'Medium',
+                language_preference TEXT DEFAULT 'Hinglish',
+                follow_up_method TEXT DEFAULT 'Phone Call',
+                status TEXT DEFAULT 'OPEN',
+                created_at TEXT NOT NULL
+            )
+        """)
         # Ensure column exists for backwards compatibility
         try:
             cursor.execute("ALTER TABLE caller_memory ADD COLUMN opt_out TEXT DEFAULT 'false'")
@@ -97,6 +111,68 @@ def upsert_caller(user_id: str, name: str, language_preference: str = "Hinglish"
         "facts": facts,
         "last_interaction": now_iso
     }
+
+def save_escalation(
+    user_id: str,
+    caller_name: str,
+    reason_category: str,
+    summary: str,
+    urgency: str = "Medium",
+    language_preference: str = "Hinglish",
+    follow_up_method: str = "Phone Call"
+) -> Dict[str, Any]:
+    """Save a human escalation request to SQLite database and generate a reference ID."""
+    import uuid
+    ref_id = f"ESC-{uuid.uuid4().hex[:6].upper()}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO escalations (reference_id, user_id, caller_name, reason_category, summary, urgency, language_preference, follow_up_method, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+        """, (ref_id, user_id, caller_name, reason_category, summary, urgency, language_preference, follow_up_method, now_iso))
+        conn.commit()
+
+    logger.info(f"Escalation ticket saved: {ref_id} for {caller_name}")
+    return {
+        "reference_id": ref_id,
+        "user_id": user_id,
+        "caller_name": caller_name,
+        "reason_category": reason_category,
+        "summary": summary,
+        "urgency": urgency,
+        "language_preference": language_preference,
+        "follow_up_method": follow_up_method,
+        "status": "OPEN",
+        "created_at": now_iso
+    }
+
+def get_open_escalations():
+    """Fetch open human escalation requests from SQLite database."""
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT reference_id, user_id, caller_name, reason_category, summary, urgency, language_preference, follow_up_method, status, created_at
+            FROM escalations
+            ORDER BY created_at DESC
+        """)
+        rows = cursor.fetchall()
+        return [
+            {
+                "reference_id": r[0],
+                "user_id": r[1],
+                "caller_name": r[2],
+                "reason_category": r[3],
+                "summary": r[4],
+                "urgency": r[5],
+                "language_preference": r[6],
+                "follow_up_method": r[7],
+                "status": r[8],
+                "created_at": r[9]
+            }
+            for r in rows
+        ]
 
 # Ensure DB table exists upon module import
 init_db()
