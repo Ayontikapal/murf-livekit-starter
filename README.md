@@ -28,6 +28,26 @@ For **Day 5 of 10 Days of Voice Agents**, our AI Interview Coach agent learns to
 
 ---
 
+## 📊 Day 8: Call Analytics Dashboard (AI Interview Coach Track)
+
+For **Day 8 of 10 Days of Voice Agents**, we built a real-time call performance dashboard for the **AI Interview Coach (Learning & Literacy track)** to measure session metrics.
+
+### 🎯 Success Condition Definition
+- **Track**: Learning & Literacy
+- **Successful Call (SUCCESS)**: Learner completes a mock practice exercise question or saves their candidate target role/facts with Coach Anisha.
+- **Failed Call (FAILED)**: Session ends early before completing an exercise (e.g., immediate hangup, user refusal, opt-out, or dropped connection).
+
+### 📈 Metrics Tracked (Real Database Driven)
+1. **Total Calls**: Aggregated count of all browser & SIP calls recorded.
+2. **Successful Calls**: Count of calls reaching completion criteria.
+3. **Failed Calls**: Count of calls unfulfilled or ended early.
+
+### 🛡️ Privacy Shield (Step 6)
+- The dashboard at `/dashboard` strictly presents aggregate stats (counts & success rate %).
+- Passwords, OTPs, PINs, bank details, Aadhaar, personal transcripts, and phone credentials are automatically protected and omitted.
+
+---
+
 ## Architecture
 
 ```mermaid

@@ -4,9 +4,13 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
+import os
+
 logger = logging.getLogger("db")
 
-DB_PATH = "caller_memory.db"
+# Use single absolute DB path so root & backend invocations always write to the exact same file
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.path.join(BASE_DIR, "caller_memory.db")
 
 def init_db():
     """Initialize SQLite database and create users table if it doesn't exist."""
@@ -36,6 +40,16 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS call_logs (
+                call_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                reason TEXT,
+                duration_seconds INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        """)
         # Ensure column exists for backwards compatibility
         try:
             cursor.execute("ALTER TABLE caller_memory ADD COLUMN opt_out TEXT DEFAULT 'false'")
@@ -43,6 +57,30 @@ def init_db():
             pass  # Column already exists
         conn.commit()
         logger.info("SQLite database initialized successfully.")
+
+def record_call_log(call_id: str, user_id: str, outcome: str, reason: str = "", duration_seconds: int = 0) -> Dict[str, Any]:
+    """Record the outcome of a voice call session (SUCCESS or FAILED)."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO call_logs (call_id, user_id, outcome, reason, duration_seconds, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(call_id) DO UPDATE SET
+                outcome = excluded.outcome,
+                reason = excluded.reason,
+                duration_seconds = excluded.duration_seconds
+        """, (call_id, user_id, outcome, reason, duration_seconds, now_iso))
+        conn.commit()
+    logger.info(f"Recorded call log {call_id}: outcome={outcome}, reason={reason}")
+    return {
+        "call_id": call_id,
+        "user_id": user_id,
+        "outcome": outcome,
+        "reason": reason,
+        "duration_seconds": duration_seconds,
+        "created_at": now_iso
+    }
 
 def get_caller(user_id: str) -> Optional[Dict[str, Any]]:
     """Lookup caller memory by user_id."""

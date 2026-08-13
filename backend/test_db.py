@@ -61,5 +61,19 @@ class TestCallerMemoryDB(unittest.TestCase):
         self.assertTrue(len(open_tickets) > 0)
         self.assertEqual(open_tickets[0]["reference_id"], esc["reference_id"])
 
+    def test_record_call_log(self):
+        from db import record_call_log
+        import sqlite3
+        res = record_call_log(call_id="call_test_001", user_id="user_101", outcome="SUCCESS", reason="Completed practice exercise", duration_seconds=45)
+        self.assertEqual(res["outcome"], "SUCCESS")
+        
+        with sqlite3.connect("caller_memory.db") as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT outcome, reason FROM call_logs WHERE call_id = ?", ("call_test_001",))
+            row = cursor.fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row[0], "SUCCESS")
+            self.assertEqual(row[1], "Completed practice exercise")
+
 if __name__ == "__main__":
     unittest.main()

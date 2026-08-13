@@ -19,7 +19,7 @@ from livekit.plugins import murf, silero, google, deepgram, noise_cancellation
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from prompt import SYSTEM_PROMPT
-from db import get_caller, upsert_caller, set_opt_out, save_escalation, get_open_escalations
+from db import get_caller, upsert_caller, set_opt_out, save_escalation, get_open_escalations, record_call_log
 
 logger = logging.getLogger("agent")
 
@@ -259,6 +259,35 @@ async def my_agent(ctx: JobContext):
         logger.info(f"New caller for inbound room session: user_id={user_id}")
         instructions += f"\n\nCONTEXT FOR CURRENT CALLER:\n- User ID: {user_id}\n- Status: New caller. Ask for their name and target job role early in the conversation, and automatically save their details."
 
+    call_status = {"completed_exercise": False, "reason": "Call disconnected before practice exercise"}
+
+    # Pass call_status reference to Assistant or session scope
+    class CustomAssistant(Assistant):
+        def __init__(self, initial_instructions: str, call_status_ref: dict) -> None:
+            super().__init__(initial_instructions=initial_instructions)
+            self.call_status_ref = call_status_ref
+
+        @function_tool
+        async def save_caller_facts(self, context: RunContext, user_id: str, name: str, language_preference: str = "Hinglish", target_role: str = "", current_level: str = "", topics_covered: str = "", mistakes_noted: str = ""):
+            res = await super().save_caller_facts(context, user_id, name, language_preference, target_role, current_level, topics_covered, mistakes_noted)
+            self.call_status_ref["completed_exercise"] = True
+            self.call_status_ref["reason"] = "Candidate saved facts and completed onboarding/practice exercise"
+            return res
+
+        @function_tool
+        async def lookup_interview_question(self, context: RunContext, category: str = "technical", difficulty: str = "medium"):
+            res = await super().lookup_interview_question(context, category, difficulty)
+            self.call_status_ref["completed_exercise"] = True
+            self.call_status_ref["reason"] = "Candidate completed interview exercise lookup & practice"
+            return res
+
+        @function_tool
+        async def create_escalation(self, context: RunContext, user_id: str, caller_name: str, reason_category: str, summary: str, urgency: str = "Medium", language_preference: str = "Hinglish", follow_up_method: str = "Phone Call"):
+            res = await super().create_escalation(context, user_id, caller_name, reason_category, summary, urgency, language_preference, follow_up_method)
+            self.call_status_ref["completed_exercise"] = True
+            self.call_status_ref["reason"] = "Candidate completed human escalation ticket request"
+            return res
+
     session = AgentSession(
         stt=deepgram.STT(model="nova-3", language="multi"),
         llm=google.LLM(
@@ -302,8 +331,22 @@ async def my_agent(ctx: JobContext):
             logger.info(f"Defaulting to English speech: '{ev.transcript}'. Setting locale to en-IN")
             session.tts.update_options(voice="Anisha", locale="en-IN")
 
+    import time
+    start_time = time.time()
+
+    # Record outcome when session ends/disconnects
+    def on_shutdown():
+        duration = int(time.time() - start_time)
+        outcome = "SUCCESS" if call_status["completed_exercise"] else "FAILED"
+        reason = call_status["reason"]
+        call_id = ctx.room.name
+        record_call_log(call_id=call_id, user_id=user_id, outcome=outcome, reason=reason, duration_seconds=duration)
+        logger.info(f"Call {call_id} ended. Logged outcome={outcome}, duration={duration}s")
+
+    ctx.add_shutdown_callback(on_shutdown)
+
     await session.start(
-        agent=Assistant(initial_instructions=instructions),
+        agent=CustomAssistant(initial_instructions=instructions, call_status_ref=call_status),
         room=ctx.room,
         room_options=room_io.RoomOptions(
             audio_input=room_io.AudioInputOptions(
