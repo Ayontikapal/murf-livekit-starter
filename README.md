@@ -28,6 +28,21 @@ For **Day 5 of 10 Days of Voice Agents**, our AI Interview Coach agent learns to
 
 ---
 
+## 🤝 Day 9: Specialist Agent Handoff (`DSASpecialist`)
+
+For **Day 9 of 10 Days of Voice Agents**, our main AI Interview Coach agent (**Anisha**) hands off technical coding and algorithm practice requests to a dedicated specialist agent (**Dev - DSA Practice Expert**).
+
+### 🤖 Agents Overview
+1. **Main Agent (Anisha)**: Handles general mock interview setup, candidate facts, behavioral prep, and outbound/inbound scheduling.
+2. **Specialist Agent (Dev - DSA Practice Expert)**: Focused exclusively on Data Structures & Algorithms (DSA), technical coding problem solving, time/space complexity analysis (Big-O), and LeetCode-style problem practice.
+
+### 🔄 Handoff Workflow & Tool (`handoff_to_dsa_specialist`)
+- **Main Agent Handoff Tool**: `@function_tool async def handoff_to_dsa_specialist(self, context: RunContext, topic_or_question: str)`.
+- **User Announcement**: Before performing handoff, Anisha announces out loud: *"I will connect you to our DSA practice expert, Dev, who specializes in technical coding problems and algorithm practice."*
+- **Seamless Context Transfer**: The active agent is updated in the LiveKit `AgentSession` to `DSASpecialist`. Dev introduces himself (*"Hello! I am Dev, your DSA practice expert..."*) and continues the conversation with full candidate history without asking the user to re-explain.
+
+---
+
 ## 📊 Day 8: Call Analytics Dashboard (AI Interview Coach Track)
 
 For **Day 8 of 10 Days of Voice Agents**, we built a real-time call performance dashboard for the **AI Interview Coach (Learning & Literacy track)** to measure session metrics.

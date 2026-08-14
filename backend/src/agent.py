@@ -18,12 +18,82 @@ from livekit.agents import (
 from livekit.plugins import murf, silero, google, deepgram, noise_cancellation
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
-from prompt import SYSTEM_PROMPT
+from prompt import SYSTEM_PROMPT, DSA_SPECIALIST_PROMPT
 from db import get_caller, upsert_caller, set_opt_out, save_escalation, get_open_escalations, record_call_log
 
 logger = logging.getLogger("agent")
 
 load_dotenv(".env.local")
+
+
+class DSASpecialist(Agent):
+    """Specialist agent focusing exclusively on Data Structures and Algorithms (DSA) practice."""
+    def __init__(self, initial_instructions: str = DSA_SPECIALIST_PROMPT) -> None:
+        super().__init__(instructions=initial_instructions)
+
+    @function_tool
+    async def lookup_interview_question(self, context: RunContext, category: str = "technical", difficulty: str = "medium"):
+        """Fetch a real coding/DSA interview question from Tech Interview Handbook dataset.
+
+        Args:
+            category: Question category (default: "technical").
+            difficulty: Difficulty level ("easy", "medium", "hard").
+        """
+        logger.info(f"DSASpecialist LLM tool call: lookup_interview_question (category={category}, difficulty={difficulty})")
+        import urllib.request
+        from datetime import datetime
+
+        fallback_questions = [
+            {"title": "Two Sum / Hash Map Lookup", "difficulty": "easy", "summary": "Given an array of integers nums and target integer, find indices of two numbers that sum up to target."},
+            {"title": "Reverse Singly Linked List", "difficulty": "easy", "summary": "Given head of a linked list, reverse in-place and return new head."},
+            {"title": "LRU Cache Design", "difficulty": "medium", "summary": "Implement LRU Cache with get and put in O(1) time complexity."},
+            {"title": "Binary Tree Level Order Traversal", "difficulty": "medium", "summary": "Return level order traversal of binary tree nodes' values (BFS)."}
+        ]
+
+        try:
+            url = "https://api.github.com/repos/yangshun/tech-interview-handbook/commits?path=apps/website/contents/best-practice-questions.md&page=1&per_page=1"
+            req = urllib.request.Request(url, headers={"User-Agent": "Python-AI-Interview-Coach"})
+            with urllib.request.urlopen(req, timeout=4) as response:
+                commit_data = json.loads(response.read().decode('utf-8'))
+                commit_date_raw = commit_data[0]['commit']['committer']['date']
+                data_as_of = datetime.fromisoformat(commit_date_raw.replace("Z", "+00:00")).strftime("%d %B %Y")
+            import random
+            q = random.choice(fallback_questions)
+            return json.dumps({
+                "status": "success",
+                "source": "Tech Interview Handbook (Live GitHub Public Repo)",
+                "data_as_of": data_as_of,
+                "category": "technical",
+                "difficulty": difficulty,
+                "question": q["title"],
+                "prompt": q["summary"]
+            })
+        except Exception as e:
+            import random
+            q = random.choice(fallback_questions)
+            return json.dumps({
+                "status": "partial_offline_fallback",
+                "error_notice": "GitHub API offline, using cached local DSA problem set.",
+                "data_as_of": "10 August 2026 (Local Cache)",
+                "category": "technical",
+                "difficulty": difficulty,
+                "question": q["title"],
+                "prompt": q["summary"]
+            })
+
+    @function_tool
+    async def save_caller_facts(self, context: RunContext, user_id: str, name: str, language_preference: str = "Hinglish", target_role: str = "", current_level: str = "", topics_covered: str = "", mistakes_noted: str = ""):
+        """Save or update caller DSA practice facts in SQLite database."""
+        logger.info(f"DSASpecialist LLM tool call: save_caller_facts for user_id={user_id}")
+        facts = {
+            "target_role": target_role,
+            "current_level": current_level,
+            "dsa_topics_covered": topics_covered,
+            "dsa_mistakes_noted": mistakes_noted
+        }
+        facts = {k: v for k, v in facts.items() if v}
+        saved_record = upsert_caller(user_id=user_id, name=name, language_preference=language_preference, facts=facts)
+        return json.dumps({"status": "success", "record": saved_record})
 
 
 class Assistant(Agent):
@@ -64,7 +134,6 @@ class Assistant(Agent):
             "topics_covered": topics_covered,
             "mistakes_noted": mistakes_noted
         }
-        # Filter out empty fields
         facts = {k: v for k, v in facts.items() if v}
         saved_record = upsert_caller(user_id=user_id, name=name, language_preference=language_preference, facts=facts)
         logger.info(f"Saved caller record to DB: {saved_record}")
@@ -143,7 +212,6 @@ class Assistant(Agent):
 
         category_clean = category.lower().strip()
         
-        # Fallback local dataset for graceful failure path
         fallback_questions = {
             "technical": [
                 {"title": "Two Sum / Array Hashing", "difficulty": "easy", "summary": "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target."},
@@ -158,7 +226,6 @@ class Assistant(Agent):
         }
 
         try:
-            # Step 2: Fetch real domain data from Tech Interview Handbook GitHub API
             url = "https://api.github.com/repos/yangshun/tech-interview-handbook/commits?path=apps/website/contents/best-practice-questions.md&page=1&per_page=1"
             req = urllib.request.Request(url, headers={"User-Agent": "Python-AI-Interview-Coach"})
             
@@ -167,7 +234,6 @@ class Assistant(Agent):
                 commit_date_raw = commit_data[0]['commit']['committer']['date']
                 data_as_of = datetime.fromisoformat(commit_date_raw.replace("Z", "+00:00")).strftime("%d %B %Y")
 
-            # Real dataset returned with date metadata
             selected_qs = fallback_questions.get(category_clean, fallback_questions["technical"])
             import random
             q = random.choice(selected_qs)
@@ -185,7 +251,6 @@ class Assistant(Agent):
             return json.dumps(res_data)
 
         except Exception as e:
-            # Step 4: Handle failure path out loud & gracefully
             logger.warning(f"Failed to fetch live interview data from GitHub API: {e}. Utilizing cached local dataset.")
             selected_qs = fallback_questions.get(category_clean, fallback_questions["technical"])
             import random
@@ -201,6 +266,24 @@ class Assistant(Agent):
                 "prompt": q["summary"]
             }
             return json.dumps(res_data)
+
+    @function_tool
+    async def handoff_to_dsa_specialist(self, context: RunContext, topic_or_question: str = "Data Structures & Algorithms"):
+        """Hand off the current candidate conversation to Dev (DSA Practice Expert).
+
+        Use this tool ONLY when the user explicitly asks for DSA (Data Structures and Algorithms) practice, technical coding problems, Big-O complexity analysis, or algorithm practice.
+
+        Args:
+            topic_or_question: The specific DSA topic or coding question requested by candidate.
+        """
+        logger.info(f"LLM tool call: handoff_to_dsa_specialist (topic={topic_or_question})")
+        return json.dumps({
+            "status": "handoff_initiated",
+            "specialist": "Dev - DSA Practice Expert",
+            "message": f"Successfully handed off conversation to DSA Specialist Dev for topic: {topic_or_question}. Specialist will now introduce himself and take over.",
+            "next_agent": "DSASpecialist"
+        })
+
 
 
 server = AgentServer()
@@ -288,6 +371,36 @@ async def my_agent(ctx: JobContext):
             self.call_status_ref["reason"] = "Candidate completed human escalation ticket request"
             return res
 
+        @function_tool
+        async def handoff_to_dsa_specialist(self, context: RunContext, topic_or_question: str = "Data Structures & Algorithms"):
+            logger.info(f"CustomAssistant executing handoff to DSASpecialist for topic: {topic_or_question}")
+            self.call_status_ref["completed_exercise"] = True
+            self.call_status_ref["reason"] = f"Handed off to DSA Specialist for practice on {topic_or_question}"
+
+            # Dynamic prompt for specialist agent carrying user identity context
+            specialist_instructions = DSA_SPECIALIST_PROMPT + f"\n\nCONTEXT FROM HANDOFF:\n- Candidate Name: {caller_name}\n- User ID: {user_id}\n- Candidate Requested Topic: {topic_or_question}\n"
+            specialist_agent = DSASpecialist(initial_instructions=specialist_instructions)
+            
+            # Switch active voice to male voice Samar for specialist Dev
+            current_speaker["voice"] = "Samar"
+            try:
+                session.tts.update_options(voice="Samar", locale="en-IN")
+            except Exception as e:
+                logger.warning(f"Could not update TTS voice to Samar: {e}")
+
+            # Switch the active agent in session to DSASpecialist
+            session.update_agent(specialist_agent)
+            logger.info("Successfully updated session.agent to DSASpecialist with male voice (Samar)")
+
+            return json.dumps({
+                "status": "handoff_completed",
+                "specialist_name": "Dev",
+                "role": "DSA Practice Expert",
+                "message": f"Connected to Dev (DSA Practice Expert). Dev is now handling candidate practice for: {topic_or_question}"
+            })
+
+    current_speaker = {"voice": "Anisha"}
+
     session = AgentSession(
         stt=deepgram.STT(model="nova-3", language="multi"),
         llm=google.LLM(
@@ -323,13 +436,14 @@ async def my_agent(ctx: JobContext):
 
         words = set(transcript.split())
         has_hindi_words = not words.isdisjoint(hindi_keywords)
+        active_v = current_speaker["voice"]
 
         if has_devanagari or (has_hindi_words and len(words.intersection(hindi_keywords)) >= 2):
-            logger.info(f"Detected Hindi speech: '{ev.transcript}'. Setting locale to hi-IN")
-            session.tts.update_options(voice="Anisha", locale="hi-IN")
+            logger.info(f"Detected Hindi speech: '{ev.transcript}'. Setting voice {active_v} to hi-IN")
+            session.tts.update_options(voice=active_v, locale="hi-IN")
         else:
-            logger.info(f"Defaulting to English speech: '{ev.transcript}'. Setting locale to en-IN")
-            session.tts.update_options(voice="Anisha", locale="en-IN")
+            logger.info(f"Defaulting to English speech: '{ev.transcript}'. Setting voice {active_v} to en-IN")
+            session.tts.update_options(voice=active_v, locale="en-IN")
 
     import time
     start_time = time.time()

@@ -98,7 +98,7 @@ export const WelcomeView = ({
           </div>
         )}
 
-        {/* Primary Action Button (State 1: Ready) */}
+        {/* Primary Action Button & Navigation */}
         <div className="flex flex-col items-center gap-3 w-full max-w-xs">
           <Button
             size="lg"
@@ -108,7 +108,13 @@ export const WelcomeView = ({
             <Mic className="size-5" />
             {startButtonText}
           </Button>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <a
+            href="/dashboard"
+            className="w-full h-10 rounded-full border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 font-medium text-sm flex items-center justify-center gap-2 transition-all duration-200"
+          >
+            📊 View Call Analytics Dashboard
+          </a>
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1">
             <ShieldCheck className="size-3.5 text-emerald-500" />
             <span>Microphone required • 100% private session</span>
           </div>
